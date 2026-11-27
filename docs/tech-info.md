@@ -31,6 +31,10 @@ Every payload starts with a 7-character ASCII packet type:
 | `19:21` | u16 LE | Model number  | `8e 17` → `6030` (TM6030)  |
 | `21:23` | ?      | Unknown       | `00 04`                    |
 
+Some monitors send a 16-byte info packet that ends before the model number,
+e.g. `4f544f33323831f04f33010d12100176` (serial `20140016`). The ones seen
+send no OTOTELE at all, so their level is only in the name (below).
+
 ## OTOTELE: telemetry
 
 | Offset  | Type   | Meaning                                                               | Example                   |
@@ -78,8 +82,10 @@ next to a packet may come from an earlier advertisement. The name has been seen
 saying `level: 32.6 % vertical` while the payload had already dropped to
 31.44–31.45%, so the name lags behind the payload.
 
-**Integrations should not depend on the name.** Everything they need is in the
-payload.
+The monitors with a short info packet send a truncated, whole-number form,
+`level: 61 % vertica`. For them the name is the only level, so the integration
+reads it until the monitor sends an OTOTELE, and never after that. This needs a
+proxy that scans actively.
 
 ## Sample payloads (hex)
 

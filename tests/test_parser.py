@@ -10,6 +10,7 @@ from custom_components.otodata_ble.parser import (
     PacketType,
     get_packet_type,
     parse_info,
+    parse_name_level,
     parse_telemetry,
 )
 
@@ -17,6 +18,8 @@ from custom_components.otodata_ble.parser import (
 INFO_TM6030 = "4f544f333238319d7c38010d1210036404021a8e170004"
 # Second-hand sample from another monitor: TM5040, serial 29122704
 INFO_TM5040 = "4f544f333238319060bc011018210384060304b0130205"
+# A "vertica" monitor whose info packet ends before the model; serial 20140016
+INFO_SHORT = "4f544f33323831f04f33010d12100176"
 
 TELEMETRY = [
     ("4f544f54454c450200121d0005703606180000ff00000000", 74.42),
@@ -49,6 +52,7 @@ STATUS = [
     [
         (INFO_TM6030, PacketType.INFO),
         (INFO_TM5040, PacketType.INFO),
+        (INFO_SHORT, PacketType.INFO),
         *((payload, PacketType.TELEMETRY) for payload, _ in TELEMETRY),
         *((payload, PacketType.STATUS) for payload in STATUS),
     ],
@@ -91,10 +95,17 @@ def test_parse_info(payload: str, serial: int, model: str) -> None:
     assert info.model == model
 
 
+def test_parse_info_short() -> None:
+    """A short info packet decodes its serial and has no model."""
+    info = parse_info(bytes.fromhex(INFO_SHORT))
+    assert info == OtodataInfo(serial=20140016, model_number=None)
+    assert info.model is None
+
+
 @pytest.mark.parametrize(
     "payload",
     [
-        pytest.param(bytes.fromhex(INFO_TM6030)[:20], id="truncated"),
+        pytest.param(bytes.fromhex(INFO_TM6030)[:10], id="truncated"),
         pytest.param(bytes.fromhex(TELEMETRY[0][0]), id="wrong-type"),
         pytest.param(b"", id="empty"),
     ],
@@ -142,3 +153,35 @@ def test_parse_telemetry_invalid(
     with caplog.at_level(logging.DEBUG):
         assert parse_telemetry(payload) is None
     assert payload.hex() in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("name", "level"),
+    [
+        pytest.param("level: 32.6 % vertical", 32.6, id="tm6030"),
+        pytest.param("level: 61 % vertica", 61.0, id="truncated-integer"),
+        pytest.param("level: 0 %", 0.0, id="empty-tank"),
+        pytest.param("level: 100.0 % vertical", 100.0, id="full-tank"),
+    ],
+)
+def test_parse_name_level(name: str, level: float) -> None:
+    """Level names, as sent and as truncated, decode to the level."""
+    assert parse_name_level(name) == OtodataTelemetry(level=level)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(None, id="none"),
+        pytest.param("", id="empty"),
+        pytest.param("TM6030 20479133", id="model-serial"),
+        pytest.param("unit sleeping", id="sleeping"),
+        pytest.param("trbl:ACC (32.6)", id="trouble"),
+        pytest.param("AT&T         R1|-61", id="other-device"),
+        pytest.param("level: 101 % vertical", id="over-100"),
+        pytest.param("level:  % vertical", id="no-number"),
+    ],
+)
+def test_parse_name_level_invalid(name: str | None) -> None:
+    """Names without a valid level return None."""
+    assert parse_name_level(name) is None

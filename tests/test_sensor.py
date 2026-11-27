@@ -27,6 +27,7 @@ INFO = bytes.fromhex("4f544f333238319d7c38010d1210036404021a8e170004")
 TELEMETRY = bytes.fromhex("4f544f54454c450200c00c0000715406180000ff00000000")
 TELEMETRY_OUT_OF_RANGE = b"OTOTELE\x02\x00\xff\xff" + bytes(13)
 STATUS = bytes.fromhex("4f544f5354415401730073008abc040007b7000000000000")
+INFO_SHORT = bytes.fromhex("4f544f33323831f04f33010d12100176")
 
 LEVEL_ENTITY = "sensor.otodata_ee01_tank_level"
 SIGNAL_ENTITY = "sensor.otodata_ee01_signal_strength"
@@ -37,11 +38,14 @@ CAPACITY_OPTIONS = {CONF_CAPACITY: 240, CONF_UNIT_OF_MEASUREMENT: "gal"}
 
 
 def _inject(
-    hass: HomeAssistant, manufacturer_data: dict[int, bytes], rssi: int = -70
+    hass: HomeAssistant,
+    manufacturer_data: dict[int, bytes],
+    rssi: int = -70,
+    name: str | None = None,
 ) -> None:
-    """Deliver an advertisement as if a passive proxy had just heard it."""
+    """Deliver an advertisement as if a proxy had just heard it."""
     advertisement = AdvertisementData(
-        local_name=None,
+        local_name=name,
         manufacturer_data=manufacturer_data,
         service_data={},
         service_uuids=[],
@@ -51,7 +55,7 @@ def _inject(
     )
     async_get_advertisement_callback(hass)(
         BluetoothServiceInfoBleak(
-            name=ADDRESS,
+            name=name or ADDRESS,
             address=ADDRESS,
             rssi=rssi,
             manufacturer_data=manufacturer_data,
@@ -355,3 +359,48 @@ async def test_values_restored_after_reload(
     assert state is not None
     assert float(state.state) == pytest.approx(32.64)
     assert state.attributes["unit_of_measurement"] == PERCENTAGE
+
+
+async def test_level_from_name(hass: HomeAssistant) -> None:
+    """A monitor that sends no OTOTELE gets its level and fuel from the name."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
+    await _setup_entry(hass, CAPACITY_OPTIONS)
+    _inject(hass, {945: INFO_SHORT}, name="level: 61 % vertica")
+    await hass.async_block_till_done()
+
+    state = hass.states.get(LEVEL_ENTITY)
+    assert state is not None
+    assert float(state.state) == pytest.approx(61)
+    state = hass.states.get(FUEL_ENTITY)
+    assert state is not None
+    assert float(state.state) == pytest.approx(240 * 0.61)
+    device = _device(hass)
+    assert device is not None
+    assert device.serial_number == "20140016"
+    assert device.model is None
+
+
+@pytest.mark.usefixtures("entry")
+async def test_name_without_level_keeps_last_level(hass: HomeAssistant) -> None:
+    """A name that isn't a level leaves the last level in place."""
+    _inject(hass, {945: INFO_SHORT}, name="level: 61 % vertica")
+    await hass.async_block_till_done()
+    _inject(hass, {945: INFO_SHORT}, name="unit sleeping")
+    await hass.async_block_till_done()
+
+    state = hass.states.get(LEVEL_ENTITY)
+    assert state is not None
+    assert float(state.state) == pytest.approx(61)
+
+
+@pytest.mark.usefixtures("entry")
+async def test_name_ignored_after_telemetry(hass: HomeAssistant) -> None:
+    """Once OTOTELE arrives, the lagging name no longer sets the level."""
+    _inject(hass, {945: TELEMETRY})
+    await hass.async_block_till_done()
+    _inject(hass, {945: STATUS}, name="level: 33.0 % vertical")
+    await hass.async_block_till_done()
+
+    state = hass.states.get(LEVEL_ENTITY)
+    assert state is not None
+    assert float(state.state) == pytest.approx(32.64)

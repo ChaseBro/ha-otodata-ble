@@ -1,7 +1,7 @@
 """Turn Bluetooth advertisements into Otodata updates."""
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.components.bluetooth.passive_update_processor import (
@@ -18,6 +18,7 @@ from .parser import (
     PacketType,
     get_packet_type,
     parse_info,
+    parse_name_level,
     parse_telemetry,
 )
 
@@ -30,20 +31,38 @@ class OtodataUpdate:
     What one advertisement told us.
 
     Each advertisement carries one packet type, so at most one of info and
-    telemetry is set.
+    telemetry comes from the payload. Telemetry may instead come from the name.
     """
 
     rssi: int
     info: OtodataInfo | None = None
     telemetry: OtodataTelemetry | None = None
+    level_from_name: bool = False
 
 
 type OtodataCoordinator = PassiveBluetoothProcessorCoordinator[OtodataUpdate | None]
 type OtodataConfigEntry = ConfigEntry[OtodataCoordinator]
 
 
-def parse_service_info(service_info: BluetoothServiceInfoBleak) -> OtodataUpdate | None:
-    """Decode an advertisement, or return None if it has no Otodata packet."""
+def parse_service_info(
+    service_info: BluetoothServiceInfoBleak, *, name_level: bool = False
+) -> OtodataUpdate | None:
+    """
+    Decode an advertisement, or return None if it has no Otodata packet.
+
+    With name_level, a packet without telemetry takes the level from the name.
+    """
+    update = _parse_payload(service_info)
+    if update is None or update.telemetry is not None or not name_level:
+        return update
+    if (telemetry := parse_name_level(service_info.name)) is None:
+        return update
+    _LOGGER.debug("Level from name of %s: %s", service_info.address, service_info.name)
+    return replace(update, telemetry=telemetry, level_from_name=True)
+
+
+def _parse_payload(service_info: BluetoothServiceInfoBleak) -> OtodataUpdate | None:
+    """Decode the advertisement's Otodata packet, or return None if it has none."""
     payload = service_info.manufacturer_data.get(MANUFACTURER_ID)
     if payload is None:
         _LOGGER.debug(

@@ -39,8 +39,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: OtodataConfigEntry) -> b
     address = entry.unique_id
     assert address is not None  # noqa: S101
 
+    # The name lags the payload, so it's only used until an OTOTELE arrives.
+    seen_telemetry = False
+
     def update_method(service_info: BluetoothServiceInfoBleak) -> OtodataUpdate | None:
-        update = parse_service_info(service_info)
+        nonlocal seen_telemetry
+        update = parse_service_info(service_info, name_level=not seen_telemetry)
+        if update is not None and update.telemetry and not update.level_from_name:
+            seen_telemetry = True
         if update is not None and update.info is not None:
             async_update_device_info(hass, entry, update.info)
         return update

@@ -6,7 +6,9 @@ Home Assistant integration for Otodata propane tank monitors. It reads the tank
 level from the monitor's Bluetooth broadcasts.
 
 Tested with a TM6030. Other Otodata monitors that broadcast the same packets
-should work. Open an issue if yours doesn't.
+should work. Monitors that broadcast their level only in their name are read
+from the name, which needs an actively scanning adapter or proxy. Open an issue
+if yours doesn't work.
 
 ## Requirements
 
