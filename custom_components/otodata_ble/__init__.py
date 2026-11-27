@@ -18,6 +18,7 @@ from homeassistant.components.bluetooth.passive_update_processor import (
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
+from .const import CONF_SENDS_TELEMETRY
 from .coordinator import (
     OtodataConfigEntry,
     OtodataUpdate,
@@ -40,13 +41,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: OtodataConfigEntry) -> b
     assert address is not None  # noqa: S101
 
     # The name lags the payload, so it's only used until an OTOTELE arrives.
-    seen_telemetry = False
-
+    # That is remembered in the entry so a restart doesn't go back to the name.
     def update_method(service_info: BluetoothServiceInfoBleak) -> OtodataUpdate | None:
-        nonlocal seen_telemetry
-        update = parse_service_info(service_info, name_level=not seen_telemetry)
-        if update is not None and update.telemetry and not update.level_from_name:
-            seen_telemetry = True
+        sends_telemetry = entry.data.get(CONF_SENDS_TELEMETRY, False)
+        update = parse_service_info(service_info, name_level=not sends_telemetry)
+        if (
+            not sends_telemetry
+            and update is not None
+            and update.telemetry is not None
+            and not update.level_from_name
+        ):
+            hass.config_entries.async_update_entry(
+                entry, data={**entry.data, CONF_SENDS_TELEMETRY: True}
+            )
         if update is not None and update.info is not None:
             async_update_device_info(hass, entry, update.info)
         return update

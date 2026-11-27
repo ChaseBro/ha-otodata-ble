@@ -19,7 +19,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.otodata_ble.const import CONF_CAPACITY, DOMAIN
+from custom_components.otodata_ble.const import (
+    CONF_CAPACITY,
+    CONF_SENDS_TELEMETRY,
+    DOMAIN,
+)
 
 ADDRESS = "AA:BB:CC:DD:EE:01"
 
@@ -404,3 +408,30 @@ async def test_name_ignored_after_telemetry(hass: HomeAssistant) -> None:
     state = hass.states.get(LEVEL_ENTITY)
     assert state is not None
     assert float(state.state) == pytest.approx(32.64)
+
+
+async def test_name_ignored_after_telemetry_across_reload(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Having sent an OTOTELE is remembered, so a reload doesn't read the name."""
+    _inject(hass, {945: TELEMETRY})
+    await hass.async_block_till_done()
+    assert entry.data[CONF_SENDS_TELEMETRY] is True
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    _inject(hass, {945: STATUS}, name="level: 33.0 % vertical")
+    await hass.async_block_till_done()
+
+    state = hass.states.get(LEVEL_ENTITY)
+    assert state is not None
+    assert float(state.state) == pytest.approx(32.64)
+
+
+async def test_level_from_name_not_remembered_as_telemetry(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """A level read from the name doesn't mark the monitor as sending OTOTELE."""
+    _inject(hass, {945: INFO_SHORT}, name="level: 61 % vertica")
+    await hass.async_block_till_done()
+    assert CONF_SENDS_TELEMETRY not in entry.data

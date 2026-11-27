@@ -84,7 +84,8 @@ saying `level: 32.6 % vertical` while the payload had already dropped to
 
 The monitors with a short info packet send a truncated, whole-number form,
 `level: 61 % vertica`. For them the name is the only level, so the integration
-reads it until the monitor sends an OTOTELE, and never after that. This needs a
+reads it until the monitor sends an OTOTELE, and never after that, across
+restarts too: the config entry records it. This needs a
 proxy that scans actively.
 
 ## Sample payloads (hex)
